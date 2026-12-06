@@ -16,7 +16,7 @@
 
 - [x] 4.1 Set `package.json` `version` and `.claude-plugin/plugin.json` `version` to the same value (bump to the next release, e.g. `0.3.1`).
 - [x] 4.2 Add a check (script or test) that fails when the two declared versions differ.
-- [ ] 4.3 Extend `scripts/check-version.mjs` to also compare the `fast-jev-compaction` entry in `.claude-plugin/marketplace.json` and name the file that disagrees. Verify it fails on the current tree (marketplace says `0.3.0`), then set the marketplace entry to `0.3.1` and verify `npm run check:version` passes.
+- [x] 4.3 Extend `scripts/check-version.mjs` to also compare the `fast-jev-compaction` entry in `.claude-plugin/marketplace.json` and name the file that disagrees. Verify it fails on the current tree (marketplace says `0.3.0`), then set the marketplace entry to `0.3.1` and verify `npm run check:version` passes.
 
 ## 5. Verify hook loading automatically
 

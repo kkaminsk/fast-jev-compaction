@@ -93,27 +93,75 @@ method) and call `compact(messages, asker, options)`; `buildJevRequest` and
 The building blocks (`collectToolCalls`, `fitState`, `batchCalls`,
 `decideCall`, `applyDecisions`) are exported too.
 
-`apiKey` defaults to `process.env.TYPESAFE_API_KEY`. Never commit the key or
-put it in a source file.
+Without an explicit `apiKey`, the library reads `TYPESAFE_API_KEY` for TypeSafe
+or `AZURE_API_KEY` for Azure, never both. Never commit a key or put it in a
+source file.
 
 ## Options
 
 | Option | Default | Description |
 | --- | --- | --- |
-| `apiKey` | `TYPESAFE_API_KEY` | TypeSafe API key (`compactMessages`/`JevClient`) |
-| `model` | `jev-latest` | Jev model name |
-| `baseUrl` | `https://api.typesafe.ai/v1/systemone` | System One endpoint |
+| `provider` | `typesafe` | `typesafe` or `azure`; case and surrounding spaces are ignored |
+| `apiKey` | Provider environment variable | Explicit TypeSafe or Azure key; falls back to `TYPESAFE_API_KEY` or `AZURE_API_KEY` according to `provider` |
+| `model` | `jev-latest` for TypeSafe | TypeSafe model name, or the required Foundry deployment name for Azure |
+| `baseUrl` | TypeSafe System One URL | TypeSafe endpoint, or the required Foundry resource, project or full decision endpoint for Azure |
 | `fetch` | native `fetch` | Injectable fetch implementation for tests |
 | `goal` | last 3 user prompts | Ongoing task description included in the state |
 | `keepThreshold` | `0.5` | Minimum keep probability for a call or result to stay |
 | `preserveRecentMessages` | `6` | Newest messages never touched (the first is always kept) |
-| `maxStateTokens` | `25000` | Estimated token ceiling for the state |
-| `maxRequestTokens` | `30000` | Estimated ceiling for state plus one batch of questions |
+| `maxStateTokens` | `25000` | Estimated token ceiling for the state; Azure clamps this to at most `20000` |
+| `maxRequestTokens` | `30000` | Estimated ceiling for state plus one batch of questions; Azure clamps this to at most `24000` |
 | `truncateHeadChars` | `300` | Characters of a dropped tool result retained before its note |
 
 `result.stats` reports message and character counts before and after, the
 per-reason decision counts, the state size in estimated tokens, which fitting
 stage was needed, and the number of requests.
+
+## Microsoft Foundry
+
+Deploy `Microsoft-Decision-1.1` in Microsoft Foundry, then pass its **deployment
+name** as `model` (not the model ID, and not `jev-latest`). Set
+`AZURE_API_KEY`, or pass the key explicitly as `apiKey`:
+
+```ts
+const result = await compactMessages(transcript, {
+  provider: 'azure',
+  baseUrl: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+  model: 'my-decision',
+});
+```
+
+`baseUrl` must be HTTPS and accepts exactly these three forms, with or without
+a trailing slash:
+
+```text
+https://contoso.services.ai.azure.com
+https://contoso.services.ai.azure.com/api/projects/my-project
+https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone
+```
+
+The project path is removed and every request goes to
+`/providers/microsoft/v1/systemone` on that resource. Other paths, query
+strings and fragments are rejected before any key is sent. Azure requests use
+the `api-key` header, never the TypeSafe `Authorization` header.
+
+`compactMessages` and the plugin lower Azure budgets to at most 24,000
+estimated tokens per request and 20,000 for state; smaller configured values
+are preserved. Direct `compact()` callers with their own `JevAsker` must apply
+`providerLimits('azure', options)` themselves and pass the returned options to
+`compact()`.
+
+Compaction requests run concurrently and each repeats the full state. Give the
+deployment tokens-per-minute capacity comfortably above `maxRequestTokens`
+times the request count shown in `result.stats.requests` or the plugin toast;
+otherwise requests can fail with `429` (this change does not retry them).
+Compare a few real compactions before relying on Foundry decisions: another
+model can score differently, so inspect the per-call `decisions:` log and tune
+`keepThreshold` and `minReductionRatio` if needed.
+
+Only API-key authentication is supported. Microsoft Entra ID is not implemented,
+and this provider cannot be used when key authentication is disabled on the
+Foundry resource.
 
 ## Limitations
 
@@ -170,8 +218,9 @@ Two things are distinct and failing either leaves the plugin unusable:
    when Claude Code clones and loads it. If `claude plugin list` shows
    `failed to load`, that is a packaging problem, not a config problem.
 2. **Prerequisites** (separate from loading): `CLAUDE_CODE_ENABLE_FUNCTION_HOOKS=1`
-   must be set, and a TypeSafe API key must be available (`TYPESAFE_API_KEY` or the
-   `apiKey` option). Setting the env flag requires a **full restart** of Claude
+   must be set, and the selected provider needs its credentials (`TYPESAFE_API_KEY`/`apiKey`
+   or `AZURE_API_KEY`/`azureApiKey`). Azure also needs `azureEndpoint` and a deployment
+   name in `model`. Setting the env flag requires a **full restart** of Claude
    Code — `/reload-plugins` alone re-reads plugins in the current process and will
    not pick up a newly set environment variable.
 
@@ -186,8 +235,8 @@ npm run validate:plugin  # claude plugin validate
 TYPESAFE_API_KEY="$(cat ~/.typesafe_key)" npm run demo
 ```
 
-The unit tests use a fake Jev and never contact TypeSafe. The demo is the live
-network check.
+The unit tests use fake providers and never contact TypeSafe or Azure. The demo
+is the live TypeSafe network check.
 
 ## Animated demo (macOS)
 

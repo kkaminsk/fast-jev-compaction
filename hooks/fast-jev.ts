@@ -9,12 +9,20 @@ import type {
 } from 'claude-code';
 
 import { compact, reductionRatio, resolveOptions } from '../dist/compact.js';
-import { buildJevRequest, DEFAULT_MODEL, parseJevResponse } from '../dist/request.js';
+import {
+  buildJevRequest,
+  parseJevResponse,
+  providerLimits,
+  resolveProvider,
+  SYSTEM_ONE_URL,
+  validateProviderConfig,
+} from '../dist/request.js';
 import type {
   CompactOptions,
   CompactResult,
   JevAsker,
   Message,
+  Provider,
   ToolResult,
   ToolUse,
 } from '../dist/types.js';
@@ -22,7 +30,6 @@ import type {
 const HOOK_DEFAULTS = {
   compactAtPercent: 60,
   minReductionRatio: 0.25,
-  model: DEFAULT_MODEL,
 };
 
 export type HookFetchInit = {
@@ -41,10 +48,13 @@ export type HookFetchResponse = {
 export type HookFetch = (url: string, init?: HookFetchInit) => Promise<HookFetchResponse>;
 
 export type HookConfig = CompactOptions & {
+  provider?: string;
   apiKey?: string;
+  azureEndpoint?: string;
+  azureApiKey?: string;
   compactAtPercent: number;
   minReductionRatio: number;
-  model: string;
+  model?: string;
 };
 
 function optionNumber(options: PluginOptions, key: string, fallback: number): number {
@@ -57,7 +67,7 @@ function optionString(options: PluginOptions, key: string): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
-/** Reads the plugin's `userConfig` values; anything missing takes the defaults. */
+/** Reads the plugin's `userConfig` values without validating them at load time. */
 export function resolveHookConfig(options: PluginOptions): HookConfig {
   const numbers: Partial<Omit<CompactOptions, 'goal'>> = {};
   for (const key of [
@@ -78,26 +88,45 @@ export function resolveHookConfig(options: PluginOptions): HookConfig {
       'minReductionRatio',
       HOOK_DEFAULTS.minReductionRatio,
     ),
-    model: optionString(options, 'model') ?? HOOK_DEFAULTS.model,
   };
+  const provider = optionString(options, 'provider');
+  if (provider) config.provider = provider;
   const apiKey = optionString(options, 'apiKey');
   if (apiKey) config.apiKey = apiKey;
+  const azureEndpoint = optionString(options, 'azureEndpoint');
+  if (azureEndpoint) config.azureEndpoint = azureEndpoint;
+  const azureApiKey = optionString(options, 'azureApiKey');
+  if (azureApiKey) config.azureApiKey = azureApiKey;
+  const model = optionString(options, 'model');
+  if (model) config.model = model;
   const goal = optionString(options, 'goal');
   if (goal) config.goal = goal;
   return config;
 }
 
 /** A `JevAsker` over the engine's `$.http.fetch`. */
-export function jevAsker(fetchFn: HookFetch, apiKey: string, model: string): JevAsker {
+export function jevAsker(
+  fetchFn: HookFetch,
+  params: { provider: Provider; apiKey: string; endpoint?: string; model?: string },
+): JevAsker {
   return {
     async ask(state, questions) {
-      const request = buildJevRequest({ apiKey, model }, state, questions);
+      const request = buildJevRequest(
+        {
+          provider: params.provider,
+          apiKey: params.apiKey,
+          baseUrl: params.endpoint,
+          model: params.model,
+        },
+        state,
+        questions,
+      );
       const response = await fetchFn(request.url, {
         method: request.method,
         headers: request.headers,
         body: request.body,
       });
-      return parseJevResponse(response.status, response.ok, response.text);
+      return parseJevResponse(response.status, response.ok, response.text, params.provider);
     },
   };
 }
@@ -161,14 +190,21 @@ export type SessionCompaction = {
   messages: SessionMessage[];
 };
 
-/** Runs the library over a session transcript; throws when the key is missing or Jev fails. */
+/** Runs the library over a session transcript after validating its provider configuration. */
 export async function compactSession(
   messages: readonly SessionMessage[],
   config: HookConfig,
   fetchFn: HookFetch,
 ): Promise<SessionCompaction> {
-  if (!config.apiKey) throw new Error('TYPESAFE_API_KEY is not configured');
-  const result = await compact(messages, jevAsker(fetchFn, config.apiKey, config.model), config);
+  const provider = resolveProvider(config.provider);
+  const apiKey = (provider === 'azure' ? config.azureApiKey : config.apiKey) ?? '';
+  const endpoint = provider === 'azure' ? config.azureEndpoint : SYSTEM_ONE_URL;
+  validateProviderConfig({ provider, apiKey, endpoint, model: config.model });
+  const result = await compact(
+    messages,
+    jevAsker(fetchFn, { provider, apiKey, endpoint, model: config.model }),
+    providerLimits(provider, config),
+  );
   return { result, messages: toSessionMessages(messages, result.messages) };
 }
 
@@ -229,15 +265,21 @@ async function getApiKey(
     env: { get: (name: string) => Promise<string | undefined> };
     settings: { read: () => Promise<Readonly<Record<string, unknown>>> };
   },
+  provider: Provider,
   config: HookConfig,
 ): Promise<string | undefined> {
-  if (config.apiKey) return config.apiKey;
-  const fromEnv = await $.env.get('TYPESAFE_API_KEY');
+  const keyName = provider === 'azure' ? 'AZURE_API_KEY' : 'TYPESAFE_API_KEY';
+  const configuredKey = provider === 'azure' ? config.azureApiKey : config.apiKey;
+  if (configuredKey) return configuredKey;
+  const fromEnv =
+    provider === 'azure'
+      ? await $.env.get('AZURE_API_KEY')
+      : await $.env.get('TYPESAFE_API_KEY');
   if (fromEnv) return fromEnv;
   const settings = await $.settings.read();
   const env = settings['env'];
   if (env && typeof env === 'object') {
-    const value = (env as Record<string, unknown>)['TYPESAFE_API_KEY'];
+    const value = (env as Record<string, unknown>)[keyName];
     if (typeof value === 'string' && value) return value;
   }
   return undefined;
@@ -262,7 +304,13 @@ export const register: Register = (on: On, options: PluginOptions) => {
 
   on('session.compact', async ($, event, next) => {
     try {
-      const config = { ...configured, apiKey: await getApiKey($, configured) };
+      const provider = resolveProvider(configured.provider);
+      const config = { ...configured };
+      if (provider === 'azure') {
+        config.azureApiKey = await getApiKey($, provider, configured);
+      } else {
+        config.apiKey = await getApiKey($, provider, configured);
+      }
       const { result, messages } = await compactSession(event.messages, config, async (url, init) => {
         const response = await $.http.fetch(url, init);
         return { status: response.status, ok: response.ok, text: response.text };

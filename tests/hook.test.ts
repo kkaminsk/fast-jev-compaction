@@ -3,6 +3,7 @@ import {
   compactSession,
   decisionLog,
   decisionLogLines,
+  register,
   resolveHookConfig,
   summarize,
   toSessionMessages,
@@ -52,19 +53,40 @@ function jevFetch(answer: (name: string) => number, bodies: string[] = []) {
 }
 
 describe('hook config', () => {
-  it('reads userConfig values and falls back to defaults', () => {
-    expect(resolveHookConfig({})).toEqual({ compactAtPercent: 60, minReductionRatio: 0.25, model: 'jev-latest' });
+  it('reads raw provider userConfig values and leaves the model unset by default', () => {
+    expect(resolveHookConfig({})).toEqual({ compactAtPercent: 60, minReductionRatio: 0.25 });
     expect(
-      resolveHookConfig({ apiKey: 'k', keepThreshold: 0.3, maxStateTokens: 1000, model: 'jev-x', goal: 'g', compactAtPercent: 'no' }),
+      resolveHookConfig({
+        provider: ' Azure ',
+        apiKey: 'typesafe-key',
+        azureEndpoint: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+        azureApiKey: 'azure-key',
+        keepThreshold: 0.3,
+        maxStateTokens: 1000,
+        model: 'my-decision',
+        goal: 'g',
+        compactAtPercent: 'no',
+      }),
     ).toEqual({
-      apiKey: 'k',
+      provider: ' Azure ',
+      apiKey: 'typesafe-key',
+      azureEndpoint: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+      azureApiKey: 'azure-key',
       keepThreshold: 0.3,
       maxStateTokens: 1000,
-      model: 'jev-x',
+      model: 'my-decision',
       goal: 'g',
       compactAtPercent: 60,
       minReductionRatio: 0.25,
     });
+  });
+
+  it('does not throw or fail to register hooks for an unknown provider', () => {
+    expect(() => resolveHookConfig({ provider: 'foundry' })).not.toThrow();
+    const events: string[] = [];
+    const on = (event: string) => events.push(event);
+    register(on as never, { provider: 'foundry' });
+    expect(events).toEqual(['session.compact', 'turn.complete']);
   });
 });
 
@@ -145,5 +167,207 @@ describe('compactSession', () => {
     await expect(
       compactSession(transcript(), { ...config, apiKey: 'k' }, async () => ({ status: 500, ok: false, text: 'x' })),
     ).rejects.toThrow(/500/);
+  });
+
+  it('sends Azure sessions with api-key to the derived project endpoint URL', async () => {
+    const requests: { url: string; init?: { headers?: Record<string, string>; body?: string } }[] = [];
+    const fetcher = jevFetch(() => 0.1);
+    const config = resolveHookConfig({
+      provider: 'azure',
+      azureEndpoint: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+      azureApiKey: 'azure-key',
+      model: 'my-decision',
+      preserveRecentMessages: 1,
+    });
+    await compactSession(transcript(), config, async (url, init) => {
+      requests.push({ url, init });
+      return fetcher(url, init);
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe(
+      'https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone',
+    );
+    expect(requests[0]?.init?.headers).toEqual({
+      'api-key': 'azure-key',
+      'content-type': 'application/json',
+    });
+    expect(JSON.parse(requests[0]?.init?.body ?? '{}').model).toBe('my-decision');
+  });
+
+  it.each([
+    [
+      { provider: 'azure', azureApiKey: 'azure-key', model: 'my-decision' },
+      'Foundry endpoint is not configured',
+    ],
+    [
+      {
+        provider: 'azure',
+        apiKey: 'saved-typesafe-key',
+        azureEndpoint: 'https://contoso.services.ai.azure.com',
+        model: 'my-decision',
+      },
+      'AZURE_API_KEY is not configured',
+    ],
+    [
+      {
+        provider: 'azure',
+        azureEndpoint: 'https://contoso.services.ai.azure.com',
+        azureApiKey: 'azure-key',
+      },
+      'Foundry deployment name is not configured',
+    ],
+    [
+      {
+        provider: 'azure',
+        azureEndpoint: 'https://contoso.services.ai.azure.com',
+        azureApiKey: 'azure-key',
+        model: 'jev-latest',
+      },
+      'Foundry deployment name is not configured',
+    ],
+  ])('rejects invalid Azure config before any fetch', async (options: Record<string, string>, message: string) => {
+    let fetchCalls = 0;
+    const config = resolveHookConfig({ ...options, preserveRecentMessages: 1 });
+    await expect(
+      compactSession(transcript(), config, async () => {
+        fetchCalls += 1;
+        return { status: 200, ok: true, text: '{"answers":{}}' };
+      }),
+    ).rejects.toThrow(message);
+    expect(fetchCalls).toBe(0);
+  });
+
+  it('keeps TypeSafe on its fixed URL and default model when azureEndpoint is set', async () => {
+    const requests: { url: string; init?: { headers?: Record<string, string>; body?: string } }[] = [];
+    const fetcher = jevFetch(() => 0.1);
+    const config = resolveHookConfig({
+      provider: 'typesafe',
+      apiKey: 'typesafe-key',
+      azureEndpoint: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+      preserveRecentMessages: 1,
+    });
+    await compactSession(transcript(), config, async (url, init) => {
+      requests.push({ url, init });
+      return fetcher(url, init);
+    });
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url).toBe('https://api.typesafe.ai/v1/systemone');
+    expect(requests[0]?.init?.headers).toEqual({
+      authorization: 'Bearer typesafe-key',
+      'content-type': 'application/json',
+    });
+    expect(JSON.parse(requests[0]?.init?.body ?? '{}').model).toBe('jev-latest');
+  });
+});
+
+type HookEngine = {
+  env: { get: (name: string) => Promise<string | undefined> };
+  settings: { read: () => Promise<Readonly<Record<string, unknown>>> };
+  http: {
+    fetch: (
+      url: string,
+      init?: { headers?: Record<string, string>; body?: string },
+    ) => Promise<{ status: number; ok: boolean; text: string }>;
+  };
+  ui: {
+    log: (text: string) => void;
+    toast: (text: string, options?: { timeoutMs?: number }) => void;
+  };
+};
+type SessionEvent = { messages: SessionMessage[] };
+type RegisteredSessionHandler = (
+  $: HookEngine,
+  event: SessionEvent,
+  next: (event: SessionEvent) => unknown,
+) => Promise<unknown>;
+
+function sessionHandler(options: Record<string, string | number>): RegisteredSessionHandler {
+  let handler: RegisteredSessionHandler | undefined;
+  const on = (event: string, callback: RegisteredSessionHandler) => {
+    if (event === 'session.compact') handler = callback;
+  };
+  register(on as never, options as never);
+  if (!handler) throw new Error('session.compact hook was not registered');
+  return handler;
+}
+
+function hookEngine(settingsEnv: Record<string, string> = {}, processEnv: Record<string, string> = {}) {
+  const toasts: string[] = [];
+  const requests: { url: string; init?: { headers?: Record<string, string>; body?: string } }[] = [];
+  const fetcher = jevFetch(() => 0.1);
+  const $: HookEngine = {
+    env: { get: async (name) => processEnv[name] },
+    settings: { read: async () => ({ env: settingsEnv }) },
+    http: {
+      fetch: async (url, init) => {
+        requests.push({ url, init });
+        return fetcher(url, init);
+      },
+    },
+    ui: { log: () => {}, toast: (text) => toasts.push(text) },
+  };
+  return { $, toasts, requests };
+}
+
+describe('registered provider fallback and credentials', () => {
+  it('never uses a saved TypeSafe key or environment variable for Azure', async () => {
+    const handler = sessionHandler({
+      provider: 'azure',
+      apiKey: 'saved-typesafe-key',
+      azureEndpoint: 'https://contoso.services.ai.azure.com',
+      model: 'my-decision',
+    });
+    const { $, toasts, requests } = hookEngine(
+      { TYPESAFE_API_KEY: 'settings-typesafe-key' },
+      { TYPESAFE_API_KEY: 'process-typesafe-key' },
+    );
+    const event = { messages: transcript() };
+    let nextCalled = false;
+    await handler($, event, (nextEvent) => {
+      nextCalled = true;
+      return nextEvent;
+    });
+
+    expect(nextCalled).toBe(true);
+    expect(toasts.join('\n')).toContain('AZURE_API_KEY is not configured');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('finds AZURE_API_KEY in the settings env block', async () => {
+    const handler = sessionHandler({
+      provider: 'azure',
+      azureEndpoint: 'https://contoso.services.ai.azure.com',
+      model: 'my-decision',
+      preserveRecentMessages: 1,
+    });
+    const { $, requests } = hookEngine({ AZURE_API_KEY: 'settings-azure-key' });
+    await handler($, { messages: transcript() }, (event) => event);
+
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.init?.headers).toMatchObject({ 'api-key': 'settings-azure-key' });
+  });
+
+  it.each([
+    [
+      { provider: 'azure', azureApiKey: 'azure-key', model: 'my-decision' },
+      'Foundry endpoint is not configured',
+    ],
+    [{ provider: 'foundry' }, 'unsupported provider "foundry" (use typesafe or azure)'],
+  ])('falls back to the built-in summary with the configuration reason', async (options: Record<string, string>, message: string) => {
+    const handler = sessionHandler(options);
+    const { $, toasts, requests } = hookEngine();
+    const event = { messages: transcript() };
+    let nextEvent: SessionEvent | undefined;
+    const returned = await handler($, event, (next) => {
+      nextEvent = next;
+      return 'built-in summary';
+    });
+
+    expect(returned).toBe('built-in summary');
+    expect(nextEvent).toBe(event);
+    expect(toasts.join('\n')).toContain(message);
+    expect(requests).toHaveLength(0);
   });
 });

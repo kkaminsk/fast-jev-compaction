@@ -106,4 +106,4 @@ No migration for existing users: with `provider` unset nothing changes. Azure us
 
 ## Live check
 
-<!-- Filled in by task 1.1: date, deployment type and capacity, TPM limit, status and response for each endpoint form, usage.input_tokens vs estimated tokens, and any deviation from the documentation. -->
+2026-12-06 — **Not run; maintainer Azure resource unavailable.** No Microsoft-Decision-1.1 deployment details were supplied, and `AZURE_API_KEY`, `AZURE_ENDPOINT`, `AZURE_DEPLOYMENT` and `AZURE_MODEL` are not set in this environment. Deployment type, capacity and TPM limit; resource- and project-endpoint status and `noul` response shapes; and `usage.input_tokens` versus the estimate therefore remain unverified. There are no live results to compare with the specification, so the documented API and the 24,000/20,000 clamps remain unchanged with their risks open.

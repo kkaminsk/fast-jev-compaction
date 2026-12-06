@@ -1,18 +1,18 @@
 # fast-jev-compaction Claude Code mod
 
 This plugin uses Claude Code function hooks to replace a compaction with the
-original messages, minus the tool calls and tool results Jev judged no longer
-needed. `hooks/fast-jev.ts` is a thin adapter: it reads the plugin options,
-finds the TypeSafe key, hands `session.compact` transcripts to the
-`fast-jev-compaction` library in `src/` (the plugin folder is the repository
-root, so the hook imports it directly) and maps the result back onto session
-messages. User and assistant text is never touched. Jev is sent the whole
-conversation as `state` (tool outputs replaced by a one-line note) and, for
-every tool call outside the pinned first and newest messages, two questions:
-whether the call should stay and whether its full output should stay. An
-item is kept when Jev's probability reaches `keepThreshold`; a dropped result
-is truncated to its first `truncateHeadChars` characters plus a one-line note,
-and a dropped call disappears with its result.
+original messages, minus the tool calls and tool results the configured decision
+model judged no longer needed. `hooks/fast-jev.ts` is a thin adapter: it reads
+the plugin options, finds the provider-specific key, hands `session.compact`
+transcripts to the built `fast-jev-compaction` library in `dist/` and maps the
+result back onto session messages. User and assistant text is never touched.
+The provider is sent the whole conversation as `state` (tool outputs replaced
+by a one-line note) and, for every tool call outside the pinned first and newest
+messages, two questions: whether the call should stay and whether its full
+output should stay. An item is kept when the returned probability reaches
+`keepThreshold`; a dropped result is truncated to its first
+`truncateHeadChars` characters plus a one-line note, and a dropped call
+disappears with its result.
 
 The state is fitted into `maxStateTokens` in stages: tool inputs are
 truncated, then long texts are abridged (oldest first, pinned messages last),
@@ -48,31 +48,54 @@ The plugin declares these `userConfig` values in
 
 | Option | Default |
 | --- | ---: |
+| `provider` | `typesafe` |
+| `apiKey` | `TYPESAFE_API_KEY` |
+| `azureEndpoint` | unset; required for Azure |
+| `azureApiKey` | `AZURE_API_KEY` |
 | `keepThreshold` | `0.5` |
 | `preserveRecentMessages` | `6` |
 | `compactAtPercent` | `60` |
 | `minReductionRatio` | `0.25` |
-| `maxStateTokens` | `25000` |
-| `maxRequestTokens` | `30000` |
+| `maxStateTokens` | `25000`; at most `20000` for Azure |
+| `maxRequestTokens` | `30000`; at most `24000` for Azure |
 | `truncateHeadChars` | `300` |
-| `model` | `jev-latest` |
+| `model` | `jev-latest` for TypeSafe; deployment name required for Azure |
 
-The TypeSafe key can be supplied as the sensitive `apiKey` plugin option or
-through `TYPESAFE_API_KEY`. The environment variable is the recommended
-development setup.
+With `provider: typesafe` (the default), the sensitive `apiKey` option and then
+`TYPESAFE_API_KEY` supply the key. Requests always use
+`https://api.typesafe.ai/v1/systemone`; Azure options are ignored. With
+`provider: azure`, the sensitive `azureApiKey` option and then `AZURE_API_KEY`
+supply the key, and `azureEndpoint` supplies the Foundry resource, project or
+full decision URL. The TypeSafe `apiKey` and `TYPESAFE_API_KEY` are never used
+as Azure fallbacks. Azure also requires `model` to be the Foundry deployment
+name; a saved `jev-latest` value is treated as unset. See the root README's
+Microsoft Foundry section for endpoint forms, deployment capacity and decision
+quality guidance.
 
-Every option except `apiKey`, `compactAtPercent`, `minReductionRatio` and
-`model` is passed straight to the library; see the root README for what they
-do. The `session.compact` hook runs the Jev requests concurrently. If Jev fails,
-the response is malformed, the key is unavailable, the history cannot be
-fitted into the state budget, or the estimated reduction is below
-`minReductionRatio`, the hook logs a fallback and delegates to Claude Code's
-built-in compaction. The outcome is shown as a toast and logged with the
-reduction, per-reason counts, state size and request count; a per-call
+For example, the key can live in Claude Code's settings `env` block rather than
+in plugin options:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_FUNCTION_HOOKS": "1",
+    "AZURE_API_KEY": "<your Foundry key>"
+  }
+}
+```
+
+Threshold and budget options are passed to the library;
+`compactAtPercent` and `minReductionRatio` control hook behavior. The
+`session.compact` hook runs provider requests concurrently. If provider
+configuration is invalid, a request fails, the response is malformed, the key
+is unavailable, the history cannot be fitted into the state budget, or the
+estimated reduction is below `minReductionRatio`, the hook logs a fallback and
+delegates to Claude Code's built-in compaction. Configuration errors therefore
+do not stop the plugin from loading. The outcome is shown as a toast and logged
+with the reduction, per-reason counts, state size and request count; a per-call
 `decisions:` line with both probabilities is logged for diagnosis. The
-`turn.complete` hook requests
-compaction when `context.percent` reaches `compactAtPercent`, with an
-in-flight guard.
+`turn.complete` hook requests compaction when `context.percent` reaches
+`compactAtPercent`, with an in-flight guard.
 
 ## Scope and caveat
 

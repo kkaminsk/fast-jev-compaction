@@ -11,8 +11,12 @@ import {
   fitState,
   JevClient,
   parseJevResponse,
+  providerLimits,
   reductionRatio,
+  resolveAzureUrl,
   resolveOptions,
+  resolveProvider,
+  validateProviderConfig,
   type HistoryToolCall,
   type JevAsker,
   type JevQuestions,
@@ -389,6 +393,179 @@ describe('compact', () => {
   });
 });
 
+describe('provider request handling', () => {
+  it('resolves provider values and rejects unsupported names', () => {
+    expect(resolveProvider(undefined)).toBe('typesafe');
+    expect(resolveProvider('')).toBe('typesafe');
+    expect(resolveProvider(' Azure ')).toBe('azure');
+    expect(resolveProvider('typesafe')).toBe('typesafe');
+    expect(() => resolveProvider('foundry')).toThrow(
+      'unsupported provider "foundry" (use typesafe or azure)',
+    );
+  });
+
+  it('accepts a resource endpoint with a trailing slash', () => {
+    expect(resolveAzureUrl('https://contoso.services.ai.azure.com/')).toBe(
+      'https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone',
+    );
+  });
+
+  it('accepts a project endpoint and removes its project path', () => {
+    expect(resolveAzureUrl('https://contoso.services.ai.azure.com/api/projects/my-project')).toBe(
+      'https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone',
+    );
+  });
+
+  it('accepts a full decision URL with a trailing slash', () => {
+    expect(
+      resolveAzureUrl(
+        'https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone/',
+      ),
+    ).toBe('https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone');
+  });
+
+  it('rejects a TypeSafe URL as an Azure endpoint', () => {
+    expect(() => resolveAzureUrl('https://api.typesafe.ai/v1/systemone')).toThrow(
+      /api\/projects\/<project>.*providers\/microsoft/,
+    );
+  });
+
+  it('rejects an http Azure endpoint', () => {
+    expect(() => resolveAzureUrl('http://contoso.services.ai.azure.com')).toThrow(/https/);
+  });
+
+  it('rejects an Azure endpoint with a query string or fragment', () => {
+    expect(() =>
+      resolveAzureUrl('https://contoso.services.ai.azure.com/?api-version=1'),
+    ).toThrow(/Invalid Foundry endpoint/);
+    expect(() =>
+      resolveAzureUrl('https://contoso.services.ai.azure.com/#decision'),
+    ).toThrow(/Invalid Foundry endpoint/);
+  });
+
+  it('rejects an unparseable Azure endpoint', () => {
+    expect(() => resolveAzureUrl('not a URL')).toThrow(/Invalid Foundry endpoint/);
+  });
+
+  it('builds provider-specific URLs and headers without mixing credentials', () => {
+    const azure = buildJevRequest(
+      {
+        provider: 'azure',
+        apiKey: 'azure-key',
+        baseUrl: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+        model: 'my-decision',
+      },
+      'state',
+      {},
+    );
+    expect(azure.url).toBe(
+      'https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone',
+    );
+    expect(azure.headers).toEqual({
+      'api-key': 'azure-key',
+      'content-type': 'application/json',
+    });
+    expect(azure.headers.authorization).toBeUndefined();
+    expect(JSON.parse(azure.body).model).toBe('my-decision');
+
+    const typesafe = buildJevRequest({ provider: 'typesafe', apiKey: 'typesafe-key' }, 'state', {});
+    expect(typesafe.headers).toEqual({
+      authorization: 'Bearer typesafe-key',
+      'content-type': 'application/json',
+    });
+    expect(typesafe.headers['api-key']).toBeUndefined();
+  });
+
+  it('validates the provider key before other settings', () => {
+    expect(() =>
+      validateProviderConfig({ provider: 'azure', apiKey: '' }),
+    ).toThrow('AZURE_API_KEY is not configured');
+    expect(() =>
+      validateProviderConfig({ provider: 'typesafe', apiKey: '' }),
+    ).toThrow('TYPESAFE_API_KEY is not configured');
+  });
+
+  it('requires an Azure endpoint', () => {
+    expect(() =>
+      validateProviderConfig({ provider: 'azure', apiKey: 'k', model: 'deployment' }),
+    ).toThrow('Foundry endpoint is not configured');
+  });
+
+  it('validates the Azure endpoint before the model', () => {
+    expect(() =>
+      validateProviderConfig({ provider: 'azure', apiKey: 'k', endpoint: 'not a URL' }),
+    ).toThrow(/Invalid Foundry endpoint/);
+  });
+
+  it('requires an Azure deployment name', () => {
+    expect(() =>
+      validateProviderConfig({
+        provider: 'azure',
+        apiKey: 'k',
+        endpoint: 'https://contoso.services.ai.azure.com',
+      }),
+    ).toThrow('Foundry deployment name is not configured');
+  });
+
+  it('treats jev-latest as an unset Azure deployment name', () => {
+    expect(() =>
+      validateProviderConfig({
+        provider: 'azure',
+        apiKey: 'k',
+        endpoint: 'https://contoso.services.ai.azure.com',
+        model: 'jev-latest',
+      }),
+    ).toThrow('Foundry deployment name is not configured');
+  });
+
+  it('accepts a TypeSafe config with only a key', () => {
+    expect(() => validateProviderConfig({ provider: 'typesafe', apiKey: 'k' })).not.toThrow();
+  });
+
+  it('names Azure and the status in rate-limit errors', () => {
+    expect(() => parseJevResponse(429, false, 'slow down', 'azure')).toThrow(
+      'Azure decision request failed (429): slow down',
+    );
+  });
+
+  it.each([401, 403])('adds the key-authentication hint for Azure %i errors', (status: number) => {
+    let message = '';
+    try {
+      parseJevResponse(status, false, 'rejected', 'azure');
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain(`Azure decision request failed (${status})`);
+    expect(message).toContain('check the Foundry key');
+    expect(message).toContain('key authentication may be disabled');
+    expect(message).not.toContain('azure-test-key');
+  });
+
+  it('clamps larger Azure request and state budgets', () => {
+    expect(
+      providerLimits('azure', { maxRequestTokens: 30_000, maxStateTokens: 25_000 }),
+    ).toEqual({ maxRequestTokens: 24_000, maxStateTokens: 20_000 });
+  });
+
+  it('uses clamped library defaults for unset Azure budgets', () => {
+    expect(providerLimits('azure', {})).toEqual({
+      maxRequestTokens: 24_000,
+      maxStateTokens: 20_000,
+    });
+  });
+
+  it('keeps smaller configured Azure budgets', () => {
+    expect(
+      providerLimits('azure', { maxRequestTokens: 10_000, maxStateTokens: 8_000 }),
+    ).toEqual({ maxRequestTokens: 10_000, maxStateTokens: 8_000 });
+  });
+
+  it('returns TypeSafe options unchanged', () => {
+    const options = { maxRequestTokens: 30_000, maxStateTokens: 25_000 };
+    expect(providerLimits('typesafe', options)).toBe(options);
+  });
+});
+
 describe('HTTP client', () => {
   it('builds a System One request', () => {
     const request = buildJevRequest({ apiKey: 'k' }, { a: 1 }, {
@@ -429,5 +606,111 @@ describe('HTTP client', () => {
     await expect(
       compactMessages(transcript(), { apiKey: '', preserveRecentMessages: 1 }),
     ).rejects.toThrow(/TYPESAFE_API_KEY/);
+  });
+
+  it('sends an Azure call to the derived URL with its deployment and api-key header', async () => {
+    const calls: { url: string | URL | Request; init?: RequestInit }[] = [];
+    const client = new JevClient({
+      provider: ' Azure ',
+      apiKey: 'azure-key',
+      baseUrl: 'https://contoso.services.ai.azure.com/api/projects/my-project',
+      model: 'my-decision',
+      fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+        calls.push({ url, init });
+        return new Response(JSON.stringify({ answers: { q: { noul: 0.7 } } }), { status: 200 });
+      }) as typeof fetch,
+    });
+
+    const response = await client.ask('state', { q: { type: 'noul', instructions: 'x' } });
+    expect(response.answers.q).toEqual({ noul: 0.7 });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe(
+      'https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone',
+    );
+    expect(calls[0]?.init?.headers).toEqual({
+      'api-key': 'azure-key',
+      'content-type': 'application/json',
+    });
+    expect(JSON.parse(String(calls[0]?.init?.body)).model).toBe('my-decision');
+  });
+
+  it('uses only the configured provider’s environment key', async () => {
+    const previousAzure = process.env.AZURE_API_KEY;
+    const previousTypeSafe = process.env.TYPESAFE_API_KEY;
+    const inits: (RequestInit | undefined)[] = [];
+    let fetchCalls = 0;
+    const fetcher = (async (_url: string | URL | Request, init?: RequestInit) => {
+      fetchCalls += 1;
+      inits.push(init);
+      return new Response(JSON.stringify({ answers: {} }), { status: 200 });
+    }) as typeof fetch;
+
+    try {
+      delete process.env.AZURE_API_KEY;
+      process.env.TYPESAFE_API_KEY = 'typesafe-only';
+      const missing = new JevClient({
+        provider: 'azure',
+        baseUrl: 'https://contoso.services.ai.azure.com',
+        model: 'my-decision',
+        fetch: fetcher,
+      });
+      await expect(missing.ask('state', {})).rejects.toThrow(
+        'AZURE_API_KEY is not configured',
+      );
+      expect(fetchCalls).toBe(0);
+
+      process.env.AZURE_API_KEY = 'azure-env-key';
+      const configured = new JevClient({
+        provider: 'azure',
+        baseUrl: 'https://contoso.services.ai.azure.com',
+        model: 'my-decision',
+        fetch: fetcher,
+      });
+      await configured.ask('state', {});
+      expect(fetchCalls).toBe(1);
+      expect(inits[0]?.headers).toMatchObject({ 'api-key': 'azure-env-key' });
+    } finally {
+      if (previousAzure === undefined) delete process.env.AZURE_API_KEY;
+      else process.env.AZURE_API_KEY = previousAzure;
+      if (previousTypeSafe === undefined) delete process.env.TYPESAFE_API_KEY;
+      else process.env.TYPESAFE_API_KEY = previousTypeSafe;
+    }
+  });
+
+  it('compacts through Azure within clamped request budgets using returned noul values', async () => {
+    const messages: Message[] = [message('user', 'context '.repeat(8_000))];
+    for (let i = 0; i < 250; i += 1) {
+      messages.push(
+        call(`tool-${i}`, 'Read', { file_path: `src/${i}.ts` }, 'x'.repeat(200)),
+        result(`tool-${i}`, 'x'.repeat(200)),
+      );
+    }
+    const bodies: string[] = [];
+    const output = await compactMessages(messages, {
+      provider: 'azure',
+      apiKey: 'azure-key',
+      baseUrl: 'https://contoso.services.ai.azure.com',
+      model: 'my-decision',
+      maxRequestTokens: 30_000,
+      preserveRecentMessages: 0,
+      fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
+        const body = String(init?.body);
+        bodies.push(body);
+        const { questions } = JSON.parse(body) as { questions: Record<string, unknown> };
+        const answers = Object.fromEntries(
+          Object.keys(questions).map((name) => [
+            name,
+            { noul: name === 'call_t1' || name === 'result_t1' ? 0.9 : 0.1 },
+          ]),
+        );
+        return new Response(JSON.stringify({ answers }), { status: 200 });
+      }) as typeof fetch,
+    });
+
+    expect(bodies.length).toBeGreaterThan(1);
+    expect(bodies.every((body) => estimateTokens(body) <= 24_000)).toBe(true);
+    expect(output.stats.stateTokens).toBeLessThanOrEqual(20_000);
+    expect(output.decisions[0]).toMatchObject({ id: 't1', action: 'keep' });
+    expect(output.decisions[1]).toMatchObject({ id: 't2', action: 'drop_call' });
   });
 });
