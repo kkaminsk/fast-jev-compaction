@@ -7,7 +7,7 @@ Installing `fast-jev-compaction` as a Claude Code plugin leaves it `✘ failed t
 - Align the hook's import paths with the plugin's actual built output so Node can resolve the hook's module graph at load time.
 - Guarantee the compiled JavaScript the hook depends on is present wherever the plugin is installed (built or shipped as part of install, since Claude Code installs a plugin by cloning the repo, not by building it).
 - Add a release check that loads the hook module the way Claude Code does, so a missing-build or wrong-path regression fails before publish instead of at install.
-- Fix the package version mismatch (`package.json` says `0.2.0`, `.claude-plugin/plugin.json` says `0.3.0`) so the published version is unambiguous.
+- Fix the package version mismatch (`package.json` says `0.2.0`, `.claude-plugin/plugin.json` says `0.3.0`) so the published version is unambiguous. The marketplace entry in `.claude-plugin/marketplace.json` also declares a version and is kept in step with the other two.
 
 ## Capabilities
 

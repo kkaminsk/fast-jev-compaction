@@ -34,8 +34,12 @@ The project SHALL provide an automated check that loads the hook entry module th
 - **THEN** the verification check loads the hook entry without error and passes
 
 ### Requirement: Consistent published version
-The plugin's version SHALL be declared identically in `package.json` and `.claude-plugin/plugin.json`.
+The plugin's version SHALL be declared identically in `package.json`, `.claude-plugin/plugin.json` and the plugin's entry in `.claude-plugin/marketplace.json`, and the release verification SHALL fail when any of them differs.
 
 #### Scenario: Versions agree
-- **WHEN** the version is read from `package.json` and from `.claude-plugin/plugin.json`
-- **THEN** the two values are equal
+- **WHEN** the version is read from `package.json`, from `.claude-plugin/plugin.json` and from the `fast-jev-compaction` entry in `.claude-plugin/marketplace.json`
+- **THEN** the three values are equal
+
+#### Scenario: Marketplace entry out of date
+- **WHEN** the marketplace entry's version differs from `package.json`
+- **THEN** the version check fails and names the file that disagrees

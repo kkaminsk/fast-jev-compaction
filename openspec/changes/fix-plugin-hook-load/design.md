@@ -46,7 +46,7 @@ Leave `hooks/hooks.json` pointing at `./fast-jev.ts`. Claude Code's function-hoo
 - *Alternative — compile the hook too and register `../dist/hooks/fast-jev.js`.* Deferred: larger change, and the entry still depends on the same `dist/` modules either way.
 
 ### Decision 4 — Single source of truth for version, enforced
-Set both `package.json` and `.claude-plugin/plugin.json` to the same version (bump to the next release, e.g. `0.3.1`) and add a check that fails when they disagree.
+Set both `package.json` and `.claude-plugin/plugin.json` to the same version (bump to the next release, e.g. `0.3.1`) and add a check that fails when they disagree. The plugin's entry in `.claude-plugin/marketplace.json` carries a version too; it was missed in the first pass and still read `0.3.0` after the bump, so the check compares it as well.
 
 ### Decision 5 — Load smoke check at release
 Add a script (wired into `prepublishOnly` and/or CI) that imports the hook entry under Node the way Claude Code does and asserts it loads without `ERR_MODULE_NOT_FOUND`. This directly encodes the `plugin-hook-loading` spec's verification requirement.
