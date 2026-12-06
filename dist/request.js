@@ -1,25 +1,94 @@
 export const SYSTEM_ONE_URL = 'https://api.typesafe.ai/v1/systemone';
 export const DEFAULT_MODEL = 'jev-latest';
+const AZURE_DECISION_PATH = '/providers/microsoft/v1/systemone';
+const AZURE_ENDPOINT_FORMS = 'https://<resource>/, https://<resource>/api/projects/<project>, or https://<resource>/providers/microsoft/v1/systemone';
+export function resolveProvider(value) {
+    const normalized = value?.trim().toLowerCase();
+    if (!normalized)
+        return 'typesafe';
+    if (normalized === 'typesafe' || normalized === 'azure')
+        return normalized;
+    throw new Error(`unsupported provider "${value}" (use typesafe or azure)`);
+}
+export function resolveAzureUrl(endpoint) {
+    if (!endpoint)
+        throw new Error('Foundry endpoint is not configured');
+    let url;
+    try {
+        url = new URL(endpoint);
+    }
+    catch {
+        throw new Error(`Invalid Foundry endpoint; expected ${AZURE_ENDPOINT_FORMS}`);
+    }
+    if (url.protocol !== 'https:' || url.search || url.hash) {
+        throw new Error(`Invalid Foundry endpoint; expected ${AZURE_ENDPOINT_FORMS}`);
+    }
+    const path = url.pathname.replace(/\/+$/, '');
+    if (path === AZURE_DECISION_PATH)
+        return `${url.origin}${AZURE_DECISION_PATH}`;
+    if (/^\/api\/projects\/[^/]+$/.test(path) || path === '') {
+        return `${url.origin}${AZURE_DECISION_PATH}`;
+    }
+    throw new Error(`Invalid Foundry endpoint; expected ${AZURE_ENDPOINT_FORMS}`);
+}
+export function validateProviderConfig(params) {
+    if (!params.apiKey) {
+        throw new Error(params.provider === 'azure'
+            ? 'AZURE_API_KEY is not configured'
+            : 'TYPESAFE_API_KEY is not configured');
+    }
+    if (params.provider === 'typesafe')
+        return;
+    if (!params.endpoint)
+        throw new Error('Foundry endpoint is not configured');
+    resolveAzureUrl(params.endpoint);
+    if (!params.model || params.model === DEFAULT_MODEL) {
+        throw new Error('Foundry deployment name is not configured');
+    }
+}
+export function providerLimits(provider, options) {
+    if (provider === 'typesafe')
+        return options;
+    const maxRequestTokens = Number.isFinite(options.maxRequestTokens)
+        ? options.maxRequestTokens
+        : 30_000;
+    const maxStateTokens = Number.isFinite(options.maxStateTokens) ? options.maxStateTokens : 25_000;
+    return {
+        ...options,
+        maxRequestTokens: Math.min(maxRequestTokens, 24_000),
+        maxStateTokens: Math.min(maxStateTokens, 20_000),
+    };
+}
 /** The HTTP request for one Jev call, for any fetch-like transport. */
 export function buildJevRequest(params, state, questions) {
+    const provider = params.provider ?? 'typesafe';
     return {
-        url: params.baseUrl ?? SYSTEM_ONE_URL,
+        url: provider === 'azure' ? resolveAzureUrl(params.baseUrl) : params.baseUrl ?? SYSTEM_ONE_URL,
         method: 'POST',
-        headers: {
-            authorization: `Bearer ${params.apiKey}`,
-            'content-type': 'application/json',
-        },
+        headers: provider === 'azure'
+            ? {
+                'api-key': params.apiKey,
+                'content-type': 'application/json',
+            }
+            : {
+                authorization: `Bearer ${params.apiKey}`,
+                'content-type': 'application/json',
+            },
         body: JSON.stringify({
-            model: params.model ?? DEFAULT_MODEL,
+            model: params.model ?? (provider === 'typesafe' ? DEFAULT_MODEL : undefined),
             state,
             questions,
         }),
     };
 }
 /** Validates a Jev response body; throws on anything but an `answers` object. */
-export function parseJevResponse(status, ok, text) {
+export function parseJevResponse(status, ok, text, provider = 'typesafe') {
     if (!ok) {
-        throw new Error(`Jev request failed (${status}): ${text.slice(0, 200)}`);
+        const hint = provider === 'azure' && (status === 401 || status === 403)
+            ? '; check the Foundry key; key authentication may be disabled on this resource'
+            : '';
+        const request = provider === 'azure' ? 'Azure decision request' : 'Jev request';
+        throw new Error(`${request} failed (${status}): ${text.slice(0, 200)}${hint}`);
     }
     let parsed;
     try {
