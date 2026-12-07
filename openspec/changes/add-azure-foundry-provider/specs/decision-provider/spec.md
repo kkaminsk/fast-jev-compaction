@@ -31,7 +31,7 @@ The plugin SHALL load and register its hooks whatever values its provider, endpo
 - **THEN** the plugin loads without error and its hooks are registered
 
 ### Requirement: Azure endpoint address
-With the `azure` provider the system SHALL require an `https` Foundry endpoint and send requests to `<resource endpoint>/providers/microsoft/v1/systemone`. It SHALL accept the resource endpoint, a project endpoint (dropping `/api/projects/<name>`) or the full decision URL, ignoring trailing slashes, and SHALL reject any other path.
+With the `azure` provider the system SHALL require an `https` Foundry endpoint and send requests to `<resource endpoint>/providers/microsoft/v1/systemone`. It SHALL accept the resource endpoint, a project endpoint (dropping `/api/projects/<name>`) or the full decision URL, ignoring trailing slashes, and SHALL reject any other path. It SHALL reject the TypeSafe host in every form, including case and trailing-dot hostname variants.
 
 #### Scenario: Resource endpoint
 - **WHEN** the endpoint is `https://contoso.services.ai.azure.com/`
@@ -48,6 +48,10 @@ With the `azure` provider the system SHALL require an `https` Foundry endpoint a
 #### Scenario: Another service's URL
 - **WHEN** the endpoint is `https://api.typesafe.ai/v1/systemone`
 - **THEN** compaction fails with an error showing the expected endpoint forms, and the key is not sent
+
+#### Scenario: TypeSafe host with an accepted Azure path form
+- **WHEN** the endpoint is `https://api.typesafe.ai`, `https://api.typesafe.ai/api/projects/my-project`, or `https://api.typesafe.ai/providers/microsoft/v1/systemone`
+- **THEN** compaction fails with a configuration error and the Azure key is not sent
 
 #### Scenario: Endpoint missing
 - **WHEN** the provider is `azure` and no endpoint is configured

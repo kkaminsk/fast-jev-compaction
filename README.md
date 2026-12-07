@@ -142,8 +142,9 @@ https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone
 
 The project path is removed and every request goes to
 `/providers/microsoft/v1/systemone` on that resource. Other paths, query
-strings and fragments are rejected before any key is sent. Azure requests use
-the `api-key` header, never the TypeSafe `Authorization` header.
+strings, fragments and the TypeSafe host in any form are rejected before any
+key is sent. Azure requests use the `api-key` header, never the TypeSafe
+`Authorization` header.
 
 `compactMessages` and the plugin lower Azure budgets to at most 24,000
 estimated tokens per request and 20,000 for state; smaller configured values

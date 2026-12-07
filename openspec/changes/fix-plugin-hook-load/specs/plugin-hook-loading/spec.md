@@ -43,3 +43,7 @@ The plugin's version SHALL be declared identically in `package.json`, `.claude-p
 #### Scenario: Marketplace entry out of date
 - **WHEN** the marketplace entry's version differs from `package.json`
 - **THEN** the version check fails and names the file that disagrees
+
+#### Scenario: Marketplace entry or version missing
+- **WHEN** `.claude-plugin/marketplace.json` has no `fast-jev-compaction` entry or that entry has no version
+- **THEN** the version check reports the missing entry or version and names `.claude-plugin/marketplace.json` without throwing a TypeError

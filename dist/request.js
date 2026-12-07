@@ -1,5 +1,6 @@
 export const SYSTEM_ONE_URL = 'https://api.typesafe.ai/v1/systemone';
 export const DEFAULT_MODEL = 'jev-latest';
+const SYSTEM_ONE_HOSTNAME = new URL(SYSTEM_ONE_URL).hostname;
 const AZURE_DECISION_PATH = '/providers/microsoft/v1/systemone';
 const AZURE_ENDPOINT_FORMS = 'https://<resource>/, https://<resource>/api/projects/<project>, or https://<resource>/providers/microsoft/v1/systemone';
 export function resolveProvider(value) {
@@ -20,7 +21,8 @@ export function resolveAzureUrl(endpoint) {
     catch {
         throw new Error(`Invalid Foundry endpoint; expected ${AZURE_ENDPOINT_FORMS}`);
     }
-    if (url.protocol !== 'https:' || url.search || url.hash) {
+    const isSystemOneHost = url.hostname.replace(/\.+$/, '') === SYSTEM_ONE_HOSTNAME;
+    if (url.protocol !== 'https:' || url.search || url.hash || isSystemOneHost) {
         throw new Error(`Invalid Foundry endpoint; expected ${AZURE_ENDPOINT_FORMS}`);
     }
     const path = url.pathname.replace(/\/+$/, '');

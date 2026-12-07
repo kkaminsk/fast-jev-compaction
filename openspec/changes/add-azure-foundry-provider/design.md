@@ -49,15 +49,16 @@ Add `provider` to `buildJevRequest`'s params and branch inside it for URL and he
 ### Decision 3 — Azure URL rules: three accepted forms, everything else rejected
 `resolveAzureUrl(endpoint)`:
 1. Parse with `URL`; throw if it fails to parse, is not `https`, or has a query or fragment.
-2. Remove trailing slashes from the path.
-3. If the path is exactly `/providers/microsoft/v1/systemone`, use it.
-4. Otherwise, if the path is `/api/projects/<one segment>`, drop it.
-5. If the path is now empty, append `/providers/microsoft/v1/systemone`; otherwise throw an error listing the three accepted forms.
+2. Reject the TypeSafe host, including case and trailing-dot variants, regardless of path.
+3. Remove trailing slashes from the path.
+4. If the path is exactly `/providers/microsoft/v1/systemone`, use it.
+5. Otherwise, if the path is `/api/projects/<one segment>`, drop it.
+6. If the path is now empty, append `/providers/microsoft/v1/systemone`; otherwise throw an error listing the three accepted forms.
 
-The host is not checked, so custom subdomains and private endpoints work.
-- *Why:* the portal shows the project endpoint, so that is what most people will paste. Matching the **full** decision path, not just a `/systemone` suffix, means a TypeSafe URL (`/v1/systemone`) is rejected and an Azure key cannot be sent to TypeSafe.
+The TypeSafe host is rejected explicitly; other hosts are not checked, so custom subdomains and private endpoints work.
+- *Why:* the portal shows the project endpoint, so that is what most people will paste. The explicit host check prevents root, project and Azure-path URLs from routing an Azure key to TypeSafe, while matching the **full** decision path rejects unrelated services' paths.
 - *Alternative — append the decision path to whatever is given.* Rejected: a project endpoint would produce an undocumented URL and a confusing 404.
-- *Alternative — allow-list Azure host names.* Rejected: custom subdomains and private endpoints would break, and the path check already prevents the cross-provider case.
+- *Alternative — allow-list Azure host names.* Rejected: custom subdomains and private endpoints would break; the targeted TypeSafe denial and path check prevent the cross-provider case without that restriction.
 
 ### Decision 4 — Separate plugin options per provider; no cross-provider key fallback
 Plugin options: `provider`, `azureEndpoint` and `azureApiKey` (sensitive) are new; `apiKey` keeps its current title and stays TypeSafe-only. The hook's key lookup is per provider: Azure reads `azureApiKey`, then `$.env.get('AZURE_API_KEY')`, then the settings `env` block; TypeSafe keeps its current order with `apiKey` and `TYPESAFE_API_KEY`. For TypeSafe the plugin always uses the fixed System One URL, as it does today. In the library, `apiKey` and `baseUrl` stay generic because the caller passes them together with `provider` in the same call; only the environment fallback is per provider.

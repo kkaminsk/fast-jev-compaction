@@ -424,8 +424,16 @@ describe('provider request handling', () => {
     ).toBe('https://contoso.services.ai.azure.com/providers/microsoft/v1/systemone');
   });
 
-  it('rejects a TypeSafe URL as an Azure endpoint', () => {
-    expect(() => resolveAzureUrl('https://api.typesafe.ai/v1/systemone')).toThrow(
+  it.each([
+    'https://api.typesafe.ai',
+    'https://api.typesafe.ai/',
+    'https://api.typesafe.ai./',
+    'https://API.TYPESAFE.AI/',
+    'https://api.typesafe.ai/api/projects/my-project',
+    'https://api.typesafe.ai/providers/microsoft/v1/systemone',
+    'https://api.typesafe.ai/v1/systemone',
+  ])('rejects the TypeSafe host as an Azure endpoint: %s', (endpoint: string) => {
+    expect(() => resolveAzureUrl(endpoint)).toThrow(
       /api\/projects\/<project>.*providers\/microsoft/,
     );
   });
