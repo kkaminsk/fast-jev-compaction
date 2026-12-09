@@ -1,4 +1,5 @@
 export type Role = 'user' | 'assistant';
+export type Provider = 'typesafe' | 'azure';
 
 /**
  * A tool_use block of an assistant message. `text` and `isError` mirror the
