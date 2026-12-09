@@ -56,8 +56,8 @@ The plugin declares these `userConfig` values in
 | `preserveRecentMessages` | `6` |
 | `compactAtPercent` | `60` |
 | `minReductionRatio` | `0.25` |
-| `maxStateTokens` | `25000`; at most `20000` for Azure |
-| `maxRequestTokens` | `30000`; at most `24000` for Azure |
+| `maxStateTokens` | `25000`; at most `16000` for Azure |
+| `maxRequestTokens` | `30000`; at most `20000` for Azure |
 | `truncateHeadChars` | `300` |
 | `model` | `jev-latest` for TypeSafe; deployment name required for Azure |
 

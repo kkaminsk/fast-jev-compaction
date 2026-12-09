@@ -109,8 +109,8 @@ source file.
 | `goal` | last 3 user prompts | Ongoing task description included in the state |
 | `keepThreshold` | `0.5` | Minimum keep probability for a call or result to stay |
 | `preserveRecentMessages` | `6` | Newest messages never touched (the first is always kept) |
-| `maxStateTokens` | `25000` | Estimated token ceiling for the state; Azure clamps this to at most `20000` |
-| `maxRequestTokens` | `30000` | Estimated ceiling for state plus one batch of questions; Azure clamps this to at most `24000` |
+| `maxStateTokens` | `25000` | Estimated token ceiling for the state; Azure clamps this to at most `16000` |
+| `maxRequestTokens` | `30000` | Estimated ceiling for state plus one batch of questions; Azure clamps this to at most `20000` |
 | `truncateHeadChars` | `300` | Characters of a dropped tool result retained before its note |
 
 `result.stats` reports message and character counts before and after, the
@@ -146,8 +146,8 @@ strings, fragments and the TypeSafe host in any form are rejected before any
 key is sent. Azure requests use the `api-key` header, never the TypeSafe
 `Authorization` header.
 
-`compactMessages` and the plugin lower Azure budgets to at most 24,000
-estimated tokens per request and 20,000 for state; smaller configured values
+`compactMessages` and the plugin lower Azure budgets to at most 20,000
+estimated tokens per request and 16,000 for state; smaller configured values
 are preserved. Direct `compact()` callers with their own `JevAsker` must apply
 `providerLimits('azure', options)` themselves and pass the returned options to
 `compact()`.

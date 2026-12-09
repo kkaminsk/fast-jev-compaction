@@ -114,11 +114,11 @@ The system SHALL send the configured `model` in the request body. With `typesafe
 - **THEN** the request body's `model` is `jev-latest`
 
 ### Requirement: Azure request size limit
-With the `azure` provider, the system SHALL use at most 24,000 estimated tokens per request and at most 20,000 for the state, lowering larger configured or default values. Smaller configured values SHALL be kept. The `typesafe` provider's limits SHALL be unchanged.
+With the `azure` provider, the system SHALL use at most 20,000 estimated tokens per request and at most 16,000 for the state, lowering larger configured or default values. Smaller configured values SHALL be kept. The `typesafe` provider's limits SHALL be unchanged.
 
 #### Scenario: Larger budget configured
 - **WHEN** the provider is `azure` and `maxRequestTokens` is 30,000
-- **THEN** no request's estimated size exceeds 24,000 tokens and no state's exceeds 20,000
+- **THEN** no request's estimated size exceeds 20,000 tokens and no state's exceeds 16,000
 
 #### Scenario: Smaller budget configured
 - **WHEN** the provider is `azure` and `maxRequestTokens` is 10,000

@@ -64,6 +64,11 @@ export function validateProviderConfig(params: {
   }
 }
 
+/** Live check 2026-12-09: on dense text `estimateTokens` runs ~31 % under the
+ * Foundry count, and the deployment rejects anything over 32,767 tokens. */
+const AZURE_MAX_REQUEST_TOKENS = 20_000;
+const AZURE_MAX_STATE_TOKENS = 16_000;
+
 export function providerLimits<T extends CompactOptions>(provider: Provider, options: T): T {
   if (provider === 'typesafe') return options;
   const maxRequestTokens = Number.isFinite(options.maxRequestTokens)
@@ -72,8 +77,8 @@ export function providerLimits<T extends CompactOptions>(provider: Provider, opt
   const maxStateTokens = Number.isFinite(options.maxStateTokens) ? options.maxStateTokens! : 25_000;
   return {
     ...options,
-    maxRequestTokens: Math.min(maxRequestTokens, 24_000),
-    maxStateTokens: Math.min(maxStateTokens, 20_000),
+    maxRequestTokens: Math.min(maxRequestTokens, AZURE_MAX_REQUEST_TOKENS),
+    maxStateTokens: Math.min(maxStateTokens, AZURE_MAX_STATE_TOKENS),
   };
 }
 

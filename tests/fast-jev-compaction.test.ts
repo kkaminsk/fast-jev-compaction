@@ -552,13 +552,13 @@ describe('provider request handling', () => {
   it('clamps larger Azure request and state budgets', () => {
     expect(
       providerLimits('azure', { maxRequestTokens: 30_000, maxStateTokens: 25_000 }),
-    ).toEqual({ maxRequestTokens: 24_000, maxStateTokens: 20_000 });
+    ).toEqual({ maxRequestTokens: 20_000, maxStateTokens: 16_000 });
   });
 
   it('uses clamped library defaults for unset Azure budgets', () => {
     expect(providerLimits('azure', {})).toEqual({
-      maxRequestTokens: 24_000,
-      maxStateTokens: 20_000,
+      maxRequestTokens: 20_000,
+      maxStateTokens: 16_000,
     });
   });
 
@@ -716,8 +716,8 @@ describe('HTTP client', () => {
     });
 
     expect(bodies.length).toBeGreaterThan(1);
-    expect(bodies.every((body) => estimateTokens(body) <= 24_000)).toBe(true);
-    expect(output.stats.stateTokens).toBeLessThanOrEqual(20_000);
+    expect(bodies.every((body) => estimateTokens(body) <= 20_000)).toBe(true);
+    expect(output.stats.stateTokens).toBeLessThanOrEqual(16_000);
     expect(output.decisions[0]).toMatchObject({ id: 't1', action: 'keep' });
     expect(output.decisions[1]).toMatchObject({ id: 't2', action: 'drop_call' });
   });
