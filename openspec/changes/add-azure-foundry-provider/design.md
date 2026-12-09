@@ -108,3 +108,33 @@ No migration for existing users: with `provider` unset nothing changes. Azure us
 ## Live check
 
 2026-12-06 — **Not run; maintainer Azure resource unavailable.** No Microsoft-Decision-1.1 deployment details were supplied, and `AZURE_API_KEY`, `AZURE_ENDPOINT`, `AZURE_DEPLOYMENT` and `AZURE_MODEL` are not set in this environment. Deployment type, capacity and TPM limit; resource- and project-endpoint status and `noul` response shapes; and `usage.input_tokens` versus the estimate therefore remain unverified. There are no live results to compare with the specification, so the documented API and the 24,000/20,000 clamps remain unchanged with their risks open.
+
+2026-12-09 — **Run against a real deployment.** Microsoft-Decision-1.1 (version `1`, format `Microsoft`) was deployed on the maintainer's Foundry resource in eastus as a GlobalStandard deployment with capacity 200, which gives 200 requests and 200,000 tokens per minute. The requests went through `compactMessages` from the built `dist/` with `provider: 'azure'`, the deployment name as `model`, and our real question names and wording.
+
+**Endpoint forms.** Both forms reached `<resource>/providers/microsoft/v1/systemone` and returned `200`:
+
+| Endpoint given | Transcript | Status | Latency | Estimate | `usage.input_tokens` | Result |
+|---|---|---|---|---|---|---|
+| Resource (`https://<resource>.services.ai.azure.com/`) | short parser-fix session, 14 questions | 200 | 750 ms | 1,924 | 1,821 | every call kept, 0 % reduction |
+| Project (`…/api/projects/<project>`) | same session plus large, unrelated file reads | 200 | 690 ms | 2,134 | 2,025 | the unrelated `Read` dropped, 32.3 % reduction, 22 → 20 messages |
+
+**Response shape.** Each answer came back as a `noul` probability under its question name, as `parseJevResponse` expects. The response named the model `microsoft-decision-1.1`. In the second run the dropped `Read` scored `0.41` for the call and `0.20` for its result, both below the `0.5` threshold.
+
+**Rate limit.** No `429` in any run. These were single small compactions, so this does not test the burst case in Risks.
+
+**Context window.** The same deployment was sent one state built to each target size, with a single `noul` question:
+
+| Target | Estimate | Tokens processed | Status |
+|---|---|---|---|
+| 20,000 | 21,015 | 27,467 | 200 |
+| 24,000 | 25,196 | 33,066 | 413 `question_context_limit` |
+| 30,000 | 31,463 | 41,546 | 413 `question_context_limit` |
+| 40,000 | 41,900 | 55,756 | 413 `question_context_limit` |
+
+The `413` body gives the limit as 32,767 tokens, which matches the documented 32,768-token window.
+
+**Findings against this design.**
+- The endpoint handling (Decision 3), the `api-key` header, the deployment name as `model`, and the `noul` answers (Decisions 1 and 2) work as documented. No change is needed.
+- `estimateTokens` depends on the kind of text. On the two small transcripts it was about 5 % over the real count. On the dense state used for the window probe it was about 31 % under: 25,196 estimated against 33,066 processed. At the 24,000 clamp in Decision 7, dense text comes to about 31,500 real tokens. That is about 4 % below the 32,767 limit, not the 27 % margin Decision 7 assumed. Anything a little denser goes over and gets a `413`. The compaction then falls back to the built-in summary.
+- Until the clamp changes, the maintainer's install sets `maxRequestTokens` to 20,000 and `maxStateTokens` to 16,000. That keeps dense text near 26,000 real tokens.
+- Open: either lower the Azure clamp in `providerLimits` (20,000/16,000 matches the probe), or handle `413 question_context_limit` by retrying with smaller batches. Task 5.5, a real `/compact` through the installed plugin, is still to be run and recorded.
