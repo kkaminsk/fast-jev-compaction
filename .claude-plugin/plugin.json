@@ -1,6 +1,6 @@
 {
   "name": "fast-jev-compaction",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Verbatim Jev-guided compaction for Claude Code sessions.",
   "license": "MIT",
   "userConfig": {
@@ -8,6 +8,22 @@
       "type": "string",
       "title": "TypeSafe API key",
       "description": "TypeSafe API key. Leave unset to use TYPESAFE_API_KEY.",
+      "sensitive": true
+    },
+    "provider": {
+      "type": "string",
+      "title": "Decision provider",
+      "description": "Decision model provider: typesafe (default) or azure (Microsoft Foundry)."
+    },
+    "azureEndpoint": {
+      "type": "string",
+      "title": "Microsoft Foundry endpoint",
+      "description": "Foundry resource, project, or full decision endpoint. Used only when provider is azure."
+    },
+    "azureApiKey": {
+      "type": "string",
+      "title": "Microsoft Foundry API key",
+      "description": "Foundry API key. Leave unset to use AZURE_API_KEY. Used only when provider is azure.",
       "sensitive": true
     },
     "keepThreshold": {
@@ -54,9 +70,8 @@
     },
     "model": {
       "type": "string",
-      "title": "Jev model",
-      "description": "TypeSafe Jev model name.",
-      "default": "jev-latest"
+      "title": "Jev model or Foundry deployment",
+      "description": "TypeSafe model name (default jev-latest), or the required Foundry deployment name when provider is azure."
     }
   }
 }
